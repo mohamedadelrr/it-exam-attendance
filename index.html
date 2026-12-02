@@ -493,7 +493,8 @@ var STATUS_ABSENT = 'غائب';
 
 var state = {
   committees: [], committee: null, proctor: '', roster: [],
-  filter: '', scans: [], scanning: false, stream: null, detector: null, saveBusy: false
+  filter: '', scans: [], scanning: false, stream: null, detector: null, saveBusy: false,
+  serverAt: 0, syncBusy: false
 };
 
 function $(id){ return document.getElementById(id); }
@@ -576,8 +577,47 @@ function openCommittee(data, proctor){
   $('saveBar').classList.remove('hidden');
   $('searchBox').value = ''; state.filter = '';
   state.scans = []; $('scanLog').innerHTML = '';
+  state.serverAt = Date.now(); state.syncBusy = false;
   renderList(); renderCounts(); updateSaveInfo();
   window.scrollTo(0, 0);
+}
+
+/* ===== مزامنة الحالة من الشيت (السكان + اليدوي بيقروا نفس المصدر) ===== */
+function mergeFromServer(data){
+  if (!data || !data.students) return false;
+  var byAcn = {};
+  data.students.forEach(function(s){ byAcn[String(s.acn)] = s; });
+  var changed = false;
+  state.roster.forEach(function(r){
+    var s = byAcn[String(r.acn)];
+    if (!s) return;
+    var st = (s.status === STATUS_PRESENT) ? 'p' : ((s.status === STATUS_ABSENT) ? 'a' : '');
+    if (st === 'p'){
+      // المسح بيكتب حاضر في الشيت فوراً — نعتبره الأحدث، ومش بنلغي أي تعديل يدوي لسه ما اتحفظش
+      if (r.st !== 'p'){ r.st = 'p'; changed = true; }
+      if (s.markedBy && s.markedBy !== r.markedBy){ r.markedBy = s.markedBy; changed = true; }
+      if (s.markedAt && s.markedAt !== r.markedAt){ r.markedAt = s.markedAt; changed = true; }
+    }
+  });
+  if (state.committee && data.savedAt && data.savedAt !== state.committee.savedAt){
+    state.committee.savedAt = data.savedAt;
+    $('committeeSub').textContent = 'المراقب: ' + state.proctor + ' • آخر حفظ: ' + data.savedAt;
+    changed = true;
+  }
+  return changed;
+}
+
+function refreshFromServer(force){
+  if (!state.committee || state.syncBusy) return;
+  if (!force && Date.now() - state.serverAt < 2000) return;
+  state.syncBusy = true; state.serverAt = Date.now();
+  google.script.run
+    .withSuccessHandler(function(data){
+      state.syncBusy = false;
+      if (mergeFromServer(data)){ renderList(); renderCounts(); updateSaveInfo(); }
+    })
+    .withFailureHandler(function(){ state.syncBusy = false; })
+    .getCommittee(state.committee.name);
 }
 
 $('changeBtn').addEventListener('click', function(){
@@ -596,6 +636,9 @@ function setTab(tab){
   $('paneManual').classList.toggle('hidden', tab !== 'manual');
   $('paneQr').classList.toggle('hidden', tab !== 'qr');
   if (tab !== 'qr') stopCamera();
+  // نفس الحالة المشتركة بتترسم من جديد في الوضعين، وبناخد آخر حاجة في الشيت
+  renderList(); renderCounts(); updateSaveInfo();
+  refreshFromServer();
 }
 $('tabManual').addEventListener('click', function(){ setTab('manual'); });
 $('tabQr').addEventListener('click', function(){ setTab('qr'); });
@@ -748,6 +791,8 @@ function save(){
         s.markedBy = s.markedBy || res.proctor;
         s.markedAt = s.markedAt || res.savedAt;
       });
+      state.serverAt = Date.now();
+      if (state.committee) state.committee.savedAt = res.savedAt;
       renderList(); renderCounts(); updateSaveInfo();
       $('committeeSub').textContent = 'المراقب: ' + res.proctor + ' • آخر حفظ: ' + res.savedAt;
       toast('تم الحفظ: ' + res.presentCount + ' حاضر و ' + res.absentCount + ' غائب' +
@@ -804,7 +849,7 @@ function handleCode(text){
 
   var local = null;
   for (var i = 0; i < state.roster.length; i++){
-    if (state.roster[i].acn === p.acn) local = state.roster[i];
+    if (String(state.roster[i].acn) === String(p.acn)) local = state.roster[i];
   }
   var sameCommittee = !p.committee ||
     p.committee.replace(/\s+/g, '') === String(state.committee.name).replace(/\s+/g, '');
@@ -833,6 +878,7 @@ function handleCode(text){
       local.st = 'p';
       local.markedBy = res.proctor || state.proctor;
       local.markedAt = res.markedAt || '';
+      state.serverAt = Date.now();
       renderList(); renderCounts(); updateSaveInfo();
       camMsg('تم تسجيل ' + local.name + ' — مقعد ' + local.seat, 'qr-ok');
       toast(local.name + ' · مقعد ' + local.seat, 1600);
