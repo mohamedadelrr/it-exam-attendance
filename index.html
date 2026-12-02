@@ -860,7 +860,8 @@ function handleCode(text){
     toast('الطالب ده مش في اللجنة دي', 2000);
     return;
   }
-  if (local.st === 'p' && (local.markedBy || local.markedAt)){
+  if (local.st === 'p'){
+    // حاضر سواء اتسجل بالسكان أو بالوضع اليدوي — نفس الحالة المشتركة
     camMsg(local.name + ' (مقعد ' + local.seat + ') مسجل حاضر بالفعل', '');
     pushScan(true, p.acn, 'مسجل حاضر بالفعل: ' + local.name);
     return;
