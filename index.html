@@ -458,8 +458,37 @@
 var API_URL = 'https://script.google.com/macros/s/AKfycbxdDMxMdsc9cRzPaQYoqz9_EagsAJ7r4DXc566npELaTQEJ7HR-JSLz_ljLzLDKlN46uw/exec';
 (function(){
   function qs(o){ return Object.keys(o).map(function(k){ return encodeURIComponent(k)+'='+encodeURIComponent(o[k]); }).join('&'); }
-  function get(o){ return fetch(API_URL + '?' + qs(o), {redirect:'follow'}).then(function(r){ return r.json(); }); }
-  function post(o){ return fetch(API_URL, {method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(o)}).then(function(r){ return r.json(); }); }
+  var KEY = 'att_pc', askP = null;
+  function ask(msg){
+    if (askP) return askP;
+    askP = new Promise(function(res){
+      var d = document.createElement('div');
+      d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(10,20,15,.82);display:flex;align-items:center;justify-content:center;padding:20px;font-family:inherit;direction:rtl';
+      d.innerHTML = '<form style="background:#fff;border-radius:16px;padding:26px 22px;width:100%;max-width:340px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.4)"><div style="font-size:19px;font-weight:700;margin-bottom:6px;color:#14352a">كود المراقب</div><div id="pcMsg" style="font-size:14px;color:#5b6b64;margin-bottom:14px"></div><input id="pcIn" type="password" autocomplete="off" style="width:100%;box-sizing:border-box;padding:13px;border:1px solid #c8d3cd;border-radius:10px;font-size:18px;text-align:center;margin-bottom:12px"><button type="submit" style="width:100%;padding:13px;border:0;border-radius:10px;background:#14352a;color:#fff;font-size:16px;font-weight:700;cursor:pointer">دخول</button></form>';
+      d.querySelector('#pcMsg').textContent = msg || 'اكتب الكود اللي أخدته من المسؤول';
+      document.body.appendChild(d);
+      d.querySelector('#pcIn').focus();
+      d.querySelector('form').onsubmit = function(ev){
+        ev.preventDefault();
+        var v = d.querySelector('#pcIn').value.trim();
+        if (!v) return;
+        sessionStorage.setItem(KEY, v);
+        d.remove(); askP = null; res(v);
+      };
+    });
+    return askP;
+  }
+  function code(msg){ var c = sessionStorage.getItem(KEY); return c ? Promise.resolve(c) : ask(msg); }
+  function withCode(run, retried){
+    return code(retried ? 'الكود غير صحيح، جرّب تاني' : '').then(function(c){
+      return run(c).then(function(r){
+        if (r && r.unauthorized){ sessionStorage.removeItem(KEY); return withCode(run, true); }
+        return r;
+      });
+    });
+  }
+  function get(o){ return withCode(function(c){ o.pc = c; return fetch(API_URL + '?' + qs(o), {redirect:'follow'}).then(function(r){ return r.json(); }); }); }
+  function post(o){ return withCode(function(c){ o.pc = c; return fetch(API_URL, {method:'POST', redirect:'follow', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(o)}).then(function(r){ return r.json(); }); }); }
   var fns = {
     getCommittees: function(){ return get({api:'committees'}).then(function(r){ if(!r.ok) throw new Error(r.message||'فشل'); return r.committees; }); },
     getCommittee: function(n){ return get({api:'committee', name:n}).then(function(r){ if(!r.ok) throw new Error(r.message||'فشل'); return r.data; }); },
